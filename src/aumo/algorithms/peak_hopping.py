@@ -149,6 +149,12 @@ class PeakHoppingConfig:
     # With restart_far: the point a searcher leaves is kept as a reported solution until the next
     # environment change (a per-environment archive), and kept points count as occupied for destinations.
     restart_keep: bool = False
+    # With restart_far: where a restarted searcher goes. "far" = farthest of ``destinations`` random points
+    # from all teammates (and kept points); "uniform" = one uniform random point, using no information about
+    # teammates (independent searchers with random restarts).
+    restart_destination: str = "far"
+    # Multiplies the exclusion radius (given or derived); 1 reproduces earlier runs.
+    exclusion_scale: float = 1.0
     # Radius imitation (with vision_social): False keeps every agent's initial log-uniform radius.
     imitate: bool = True
     # Stale teammate information: the redundancy test and the relocation destination see the
@@ -295,6 +301,9 @@ def run_peak_hopping(world_config: PeaksConfig, config: PeakHoppingConfig, seed:
     rng = np.random.default_rng([seed, 5])
     n, dim = cfg.agents, wc.dim
     exclusion = cfg.exclusion if cfg.exclusion is not None else (wc.high - wc.low) / (2 * wc.peaks ** (1 / dim))
+    exclusion *= cfg.exclusion_scale
+    if cfg.restart_destination not in {"far", "uniform"}:
+        raise ValueError(f"Unknown restart_destination: {cfg.restart_destination}")
 
     x = rng.uniform(wc.low, wc.high, (n, dim))
     step = np.full(n, cfg.step_init)
@@ -758,9 +767,12 @@ def run_peak_hopping(world_config: PeaksConfig, config: PeakHoppingConfig, seed:
                     others = np.delete(x, i, axis=0)
                     if cfg.restart_keep and kept_x:
                         others = np.vstack([others] + kept_x)
-                    candidates = rng.uniform(wc.low, wc.high, (cfg.destinations, dim))
-                    gaps = np.linalg.norm(candidates[:, None, :] - others[None, :, :], axis=2).min(axis=1)
-                    x[i] = candidates[int(np.argmax(gaps))]
+                    if cfg.restart_destination == "uniform":
+                        x[i] = rng.uniform(wc.low, wc.high, dim)
+                    else:
+                        candidates = rng.uniform(wc.low, wc.high, (cfg.destinations, dim))
+                        gaps = np.linalg.norm(candidates[:, None, :] - others[None, :, :], axis=2).min(axis=1)
+                        x[i] = candidates[int(np.argmax(gaps))]
                     f[i] = evaluate(x[i : i + 1])[0]
                     evaluations += 1
                     cma.restart(i, x[i], cfg.cma_sigma0)
